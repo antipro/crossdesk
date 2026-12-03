@@ -826,10 +826,24 @@ void ScreenCapturerSckImpl::OnShareableContentCreated(SCShareableContent *conten
   config.colorMatrix = kCGDisplayStreamYCbCrMatrix_ITU_R_601_4;
   config.colorSpaceName = kCGColorSpaceSRGB;
   config.showsCursor = show_cursor;
-  const CGSize points = filter.contentRect.size;
-  const CGFloat scale = filter.pointPixelScale;
-  const CGFloat physical_width = points.width * scale;
-  const CGFloat physical_height = points.height * scale;
+  CGFloat physical_width = 0;
+  CGFloat physical_height = 0;
+  if (@available(macOS 14.0, *)) {
+    const CGSize points = filter.contentRect.size;
+    const CGFloat scale = filter.pointPixelScale;
+    physical_width = points.width * scale;
+    physical_height = points.height * scale;
+  } else {
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(captured_display.displayID);
+    if (mode) {
+      physical_width = static_cast<CGFloat>(CGDisplayModeGetPixelWidth(mode));
+      physical_height = static_cast<CGFloat>(CGDisplayModeGetPixelHeight(mode));
+      CGDisplayModeRelease(mode);
+    } else {
+      physical_width = static_cast<CGFloat>(captured_display.width);
+      physical_height = static_cast<CGFloat>(captured_display.height);
+    }
+  }
   constexpr int kMaxDimension = std::numeric_limits<int>::max();
   if (!(physical_width >= 2 && physical_width <= kMaxDimension &&
         physical_height >= 2 && physical_height <= kMaxDimension)) {
@@ -841,7 +855,9 @@ void ScreenCapturerSckImpl::OnShareableContentCreated(SCShareableContent *conten
       static_cast<int>(physical_width), static_cast<int>(physical_height), 0, 0);
   config.width = width;
   config.height = height;
-  config.captureResolution = SCCaptureResolutionAutomatic;
+  if (@available(macOS 14.0, *)) {
+    config.captureResolution = SCCaptureResolutionAutomatic;
+  }
   std::unique_lock<std::mutex> lock(lock_);
   config.minimumFrameInterval = CMTimeMake(1, fps_);
   if (!capture_requested_ || generation != configuration_generation_) return;
