@@ -72,8 +72,6 @@ void PlatformMouseController::UpdateDisplayInfoList(
   if (last_display_index_ < 0 ||
       last_display_index_ >= static_cast<int>(display_info_list_.size())) {
     last_display_index_ = -1;
-    last_norm_x_ = -1.0;
-    last_norm_y_ = -1.0;
   }
 }
 
@@ -117,7 +115,7 @@ unsigned PlatformMouseController::ReleasePressedButtons(unsigned mask) {
 }
 
 int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
-                                             int display_index) {
+                                             int display_index, uint64_t) {
   if (remote_action.type != ControlType::mouse) {
     return 0;
   }

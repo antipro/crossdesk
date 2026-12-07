@@ -254,8 +254,10 @@ void GuiRuntime::HandlePresenceProbeTimeout() {
 
 void GuiRuntime::HandleServerControllerDisconnected(
     const std::string& remote_id, const char* reason) {
-  if (auto events = ControllerEvents(remote_id))
+  if (auto events = ControllerEvents(remote_id)) {
+    events->ClipboardText().Forget(remote_id);
     transfers_.Cancel(events.get(), remote_id);
+  }
   {
     std::lock_guard lock(display_resolution_commands_mutex_);
     initial_display_resolutions_.erase(remote_id);
@@ -266,6 +268,9 @@ void GuiRuntime::HandleServerControllerDisconnected(
   {
     std::unique_lock lock(connection_status_mutex_);
     connection_status_.erase(remote_id);
+    controller_connection_epochs_.erase(remote_id);
+    controller_display_windows_.erase(remote_id);
+    cursor_image_controllers_.erase(remote_id);
     incoming_controllers_changed_ = true;
     preview_subscriptions_.Remove(remote_id);
     disconnect_lock_.Disconnected(remote_id,
@@ -426,6 +431,7 @@ void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
     props->peer_events_->StopAccepting();
     transfers_.Cancel(props->peer_events_.get());
   }
+  transfers_.ArchiveSession(props);
   props->connection_established_ = false;
   props->streaming_ = false;
   props->connection_status_.store(MiniRtcConnectionStatus::MiniRtcConnectionClosed);
@@ -495,7 +501,8 @@ void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
                   nv12, video_width, video_height, record_id,
                   props->remote_host_name_,
                   props->remember_password_ ? props->remote_password_ : "",
-                  platform, direct ? &target : nullptr, props->history_generation_) != 0) {
+                  platform, direct ? &target : nullptr, props->history_generation_,
+                  props->history_password_revision_) != 0) {
             LOG_ERROR("Failed to save recent connection");
           }
         }
@@ -693,6 +700,7 @@ void GuiRuntime::ResetRemoteSessionResources(
   {
     std::lock_guard<std::mutex> lock(props->remote_cursor_state_mutex_);
     props->remote_cursor_state_ = {};
+    props->cursor_images_.Clear();
     props->remote_cursor_state_received_ = false;
     props->cursor_presentation_ = {};
   }
@@ -808,11 +816,14 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         auto props = remote_sessions_[remote_id];
         props->history_store_ = thumbnail_;
         props->history_generation_ = thumbnail_->RecordGeneration(remote_id);
+        props->history_password_revision_ = thumbnail_->PasswordRevision(remote_id);
         props->local_id_ = "C-" + std::string(client_id_);
         props->remote_id_ = remote_id;
         props->device_preference_key_ = nlohmann::json::array({"signal",
             config_center_->GetSignalServerHost(), config_center_->GetSignalServerPort(),
             remote_id}).dump();
+        props->clipboard_sync_enabled_ =
+            config_center_->IsDeviceClipboardSyncEnabled(props->device_preference_key_);
         props->wall_managed_ = background;
         props->stream_window_open_ = !background;
         props->control_mouse_ = !background;
@@ -823,8 +834,9 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         props->params_.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;
         props->peer_events_ = std::make_shared<PeerEventHandler>(*this);
         props->params_.user_data = props->peer_events_.get();
-        props->peer_ = MiniRtcCreatePeerWithVideoCodec(
-            &props->params_, dll_log_path_.c_str(), preferred_video_codec_);
+        props->peer_ = MiniRtcCreatePeerWithSignalingProxy(
+            &props->params_, dll_log_path_.c_str(), preferred_video_codec_,
+            config_center_->GetSignalingProxy().c_str());
 
         props->connection_status_.store(MiniRtcConnectionStatus::MiniRtcConnectionConnecting);
         if (!background) show_connection_status_window_ = true;
@@ -838,6 +850,7 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         MiniRtcAddAudioStream(props->peer_, kMicrophoneStream);
         MiniRtcAddDataStream(props->peer_, props->data_label_.c_str(), false);
         MiniRtcAddDataStream(props->peer_, props->mouse_label_.c_str(), true);
+        MiniRtcAddDataStream(props->peer_, kCursorImageStream, true);
         MiniRtcAddDataStream(props->peer_, props->keyboard_label_.c_str(), true);
         MiniRtcAddDataStream(props->peer_, props->control_data_label_.c_str(), true);
         MiniRtcAddDataStream(props->peer_, props->file_label_.c_str(), true);

@@ -9,7 +9,9 @@
 
 #include <minirtc.h>
 
+#include <array>
 #include <atomic>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -20,6 +22,7 @@
 #include <vector>
 
 #include "privacy/privacy_screen_mode.h"
+#include "slint_backend_preference.h"
 
 namespace crossdesk {
 
@@ -35,7 +38,11 @@ class ConfigCenter {
   static LANGUAGE LanguageFromSetting(long value);
   static int LanguageSettingValue(LANGUAGE language);
   enum class CONNECTION_MODE { DEVICE_ID = 0, DIRECT_IP = 1 };
-  enum class VIDEO_ENCODE_FORMAT { H264_H265 = 0, AV1 = 1 };
+  // Persisted values. Zero was the combined H.264/H.265 option.
+  enum class VIDEO_ENCODE_FORMAT { H264 = 3, H265 = 2, AV1 = 1 };
+  // Display order shared by the desktop and console settings.
+  static constexpr std::array kVideoEncodeFormats{
+      VIDEO_ENCODE_FORMAT::H264, VIDEO_ENCODE_FORMAT::H265, VIDEO_ENCODE_FORMAT::AV1};
   enum class TURN_MODE {
     DISABLED = 0,
     AUTO_UDP_TCP = 1,
@@ -59,6 +66,7 @@ class ConfigCenter {
 
   // write config
   int SetLanguage(LANGUAGE language);
+  int SetSlintBackend(SlintBackendPreference backend);
   int SetConnectionMode(CONNECTION_MODE mode);
   int SetIpDirectEnabled(bool enabled);
   // The Windows transport host stores this even though it has no LAN listener.
@@ -69,6 +77,8 @@ class ConfigCenter {
   int SetForceRelay(bool force_relay);
   int SetServerHost(const std::string& signal_server_host);
   int SetServerPort(int signal_server_port);
+  static std::optional<std::string> NormalizeSignalingProxy(const std::string& proxy);
+  int SetSignalingProxy(const std::string& proxy);
   int SetServerEndpoint(const std::string& address, int port);
   int SetSelfHosted(bool enable_self_hosted);
 #if defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
@@ -77,6 +87,10 @@ class ConfigCenter {
                                        bool client_running);
 #endif
   int SetAutostart(bool enabled);
+#ifdef _WIN32
+  int SetAutostart(bool enabled, std::string& error,
+                   const std::function<bool(std::string&)>& attach_gui = {});
+#endif
   int SetDaemon(bool enable_daemon);
   int SetPrivacyScreen(bool enable_privacy_screen);
   int SetPrivacyLocalUnlock(bool allowed);
@@ -84,6 +98,8 @@ class ConfigCenter {
 #ifdef __APPLE__
   int SetAutoVirtualDisplay(bool enabled);
   bool IsAutoVirtualDisplay() const { return auto_virtual_display_.load(); }
+  int SetMacosImmersiveFullscreen(bool enabled);
+  bool IsMacosImmersiveFullscreenEnabled() const { return macos_immersive_fullscreen_.load(); }
 #endif
   int SetMuteLocalAudio(bool enabled);
   bool IsMuteLocalAudio() const { return mute_local_audio_.load(); }
@@ -91,7 +107,9 @@ class ConfigCenter {
   int SetTrustedDevicesOnly(bool enabled);
   int SetSaveRemotePreviews(bool enabled);
   int SetPauseVideoWhenMinimized(bool enabled);
+  int SetUseRemoteCursor(bool enabled);
   int SetClipboardSyncEnabled(bool enabled);
+  int SetDeviceClipboardSyncEnabled(const std::string& device, bool enabled);
   int SetSwapMacosCtrlCmd(bool enabled);
   int SetInputSensitivity(const std::string& device, int mouse_percent, int wheel_percent);
   int SetStreamWindowSize(const std::string& device, StreamWindowSize size);
@@ -102,10 +120,12 @@ class ConfigCenter {
   // read config
 
   LANGUAGE GetLanguage() const;
+  SlintBackendPreference GetSlintBackend() const;
   CONNECTION_MODE GetConnectionMode() const;
   bool IsIpDirectEnabled() const;
   bool IsIpDirectOnly() const { return ip_direct_only_.load(); }
   VIDEO_ENCODE_FORMAT GetVideoEncodeFormat() const;
+  int GetVideoEncodeFormatIndex() const;
   MiniRtcVideoCodec GetPreferredVideoCodec() const;
   bool IsDesktopRealtimeRateControlEnabled() const { return desktop_realtime_rate_control_.load(); }
   MiniRtcDesktopEncodingMode GetDesktopEncodingMode() const {
@@ -124,6 +144,8 @@ class ConfigCenter {
   bool IsReceiverPaddingProbingDisabled() const;
   bool IsForceRelay() const;
   bool IsEnableSrtp() const;
+  const std::string& GetSignalingProxy() const { return signaling_proxy_; }
+  bool HasValidSignalingProxy() const { return signaling_proxy_valid_; }
   std::string GetSignalServerHost() const;
   int GetSignalServerPort() const;
   std::string GetDefaultServerHost() const;
@@ -138,7 +160,9 @@ class ConfigCenter {
   bool IsTrustedDevicesOnly() const;
   bool IsSaveRemotePreviews() const;
   bool IsPauseVideoWhenMinimized() const;
+  bool UseRemoteCursor() const { return use_remote_cursor_.load(); }
   bool IsClipboardSyncEnabled() const { return clipboard_sync_enabled_.load(); }
+  bool IsDeviceClipboardSyncEnabled(const std::string& device) const;
   bool IsSwapMacosCtrlCmd() const { return swap_macos_ctrl_cmd_.load(); }
   int GetMouseSensitivityPercent() const { return mouse_sensitivity_percent_.load(); }
   int GetWheelSensitivityPercent(const std::string& device) const;
@@ -172,7 +196,7 @@ class ConfigCenter {
   bool enable_ip_direct_ = true;
   std::atomic<bool> ip_direct_only_{false};
   std::atomic<bool> desktop_realtime_rate_control_{true};
-  VIDEO_ENCODE_FORMAT video_encode_format_ = VIDEO_ENCODE_FORMAT::H264_H265;
+  VIDEO_ENCODE_FORMAT video_encode_format_ = VIDEO_ENCODE_FORMAT::H265;
   TURN_MODE turn_mode_ = TURN_MODE::AUTO_UDP_TCP;
   static constexpr int kDefaultDirectStartBitrateBps = 2'500'000;
   static constexpr int kDefaultRelayStartBitrateBps = 1'500'000;
@@ -180,6 +204,8 @@ class ConfigCenter {
   int relay_start_bitrate_bps_ = kDefaultRelayStartBitrateBps;
   static constexpr bool kDefaultDisableReceiverPaddingProbing = true;
   bool disable_receiver_padding_probing_ = kDefaultDisableReceiverPaddingProbing;
+  std::string signaling_proxy_;
+  bool signaling_proxy_valid_ = true;
   std::string signal_server_host_ = "";
   std::string signal_server_host_default_ = "api.crossdesk.cn";
   int signal_server_port_ = 0;
@@ -189,15 +215,17 @@ class ConfigCenter {
   bool enable_daemon_ = false;
   std::atomic<bool> enable_privacy_screen_{false};
   std::atomic<bool> privacy_local_unlock_allowed_{true};
-  std::atomic<PrivacyScreenMode> privacy_screen_mode_{kPrivacyScreenModes[0]};
+  std::atomic<PrivacyScreenMode> privacy_screen_mode_{kDefaultPrivacyScreenMode};
 #ifdef __APPLE__
   std::atomic<bool> auto_virtual_display_{true};
+  std::atomic<bool> macos_immersive_fullscreen_{true};
 #endif
   std::atomic<bool> mute_local_audio_{false};
   std::atomic<bool> lock_on_disconnect_{false};
   std::atomic<bool> trusted_devices_only_{false};
   std::atomic<bool> save_remote_previews_{true};
   std::atomic<bool> pause_video_when_minimized_{true};
+  std::atomic<bool> use_remote_cursor_{true};
   std::atomic<bool> clipboard_sync_enabled_{true};
   std::atomic<bool> swap_macos_ctrl_cmd_{false};
   std::atomic<int> mouse_sensitivity_percent_{100};

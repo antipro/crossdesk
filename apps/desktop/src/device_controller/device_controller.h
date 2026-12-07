@@ -8,6 +8,8 @@
 #define _DEVICE_CONTROLLER_H_
 
 #include <cstdint>
+#include <functional>
+#include <utility>
 #include <vector>
 
 #include <remote_action.h>
@@ -30,9 +32,11 @@ class MouseController : public DeviceController {
 
   virtual int Init(std::vector<DisplayInfo> display_info_list) = 0;
   virtual int Destroy() = 0;
-  virtual int SendMouseCommand(RemoteAction remote_action,
-                               int display_index) = 0;
+  // Native modifier flags from the sending session, for backends that set them per event.
+  virtual int SendMouseCommand(RemoteAction remote_action, int display_index,
+                               uint64_t modifier_flags = 0) = 0;
   virtual bool SupportsNativeTouch() const { return false; }
+  virtual bool UsesWaylandPointer() const { return false; }
   // Complete frame for one device. Unchanged contacts have phase stationary.
   virtual bool InjectTouch(const std::vector<TouchContact>&, const DisplayInfo&) { return false; }
   // Bits 0/1/2 are left/right/middle. Return the subset confirmed released,
@@ -48,6 +52,11 @@ class KeyboardCapturer : public DeviceController {
 
   virtual int Hook(OnKeyAction on_key_action, void* user_ptr) = 0;
   virtual int Unhook() = 0;
+  // Configured before Hook(), while the native capture thread is stopped.
+  void SetCaptureFilter(std::function<bool()> filter) {
+    capture_filter_ = std::move(filter);
+  }
+  bool CaptureAllowed() const { return !capture_filter_ || capture_filter_(); }
   using OnLocalFullscreen = void (*)(void*);
   void SetLocalFullscreenCallback(OnLocalFullscreen callback) {
     on_local_fullscreen_ = callback;
@@ -70,6 +79,7 @@ class KeyboardCapturer : public DeviceController {
                                   bool extended = false) = 0;
 
  private:
+  std::function<bool()> capture_filter_;
   OnLocalFullscreen on_local_fullscreen_ = nullptr;
 };
 

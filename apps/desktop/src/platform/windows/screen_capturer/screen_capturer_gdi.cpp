@@ -24,8 +24,9 @@ using Microsoft::WRL::ComPtr;
 
 bool CopyDesktop(HDC target, HDC screen, const DisplayInfo& display, int width,
                  int height, bool show_cursor, bool& cursor_embedded) {
+  // CAPTUREBLT briefly hides the host's hardware cursor on each desktop copy.
   if (!BitBlt(target, 0, 0, width, height, screen, display.left, display.top,
-              SRCCOPY | CAPTUREBLT))
+              SRCCOPY))
     return false;
   CURSORINFO cursor{sizeof(CURSORINFO)};
   cursor_embedded = show_cursor && GetCursorInfo(&cursor) &&
@@ -109,7 +110,7 @@ class GdiGpuSurface {
  private:
   ComPtr<ID3D11Texture2D> texture_;
   ComPtr<IDXGISurface1> surface_;
-  ComPtr<IntelCaptureDemand> demand_;
+  ComPtr<WmfCaptureDemand> demand_;
   std::unique_ptr<DxgiNv12Frames> frames_;
 };
 }  // namespace
@@ -305,7 +306,7 @@ void ScreenCapturerGdi::CaptureLoop() {
     }
     capture_error_logged = false;
     if (callback_) {
-      CapturedCursorFrameScope cursor_scope(cursor_embedded);
+      CapturedFrameScope frame_scope({cursor_embedded});
       const std::string stream_id = MakeDisplayStreamId(idx);
       callback_(native ? nullptr : nv12_frame_, nv12_size, width, height,
                 stream_id.c_str(), native ? native->Descriptor() : nullptr);
